@@ -37,8 +37,16 @@ npx prisma studio  # explorateur de données
 
 ## Déploiement
 
+Voir [DEPLOYMENT.md](./DEPLOYMENT.md) pour la procédure complète (provisioning VPS, déploiement
+initial, mises à jour, dépannage). En bref :
+
 ```bash
+sudo ./scripts/vps-setup.sh   # une seule fois, sur un VPS neuf : Docker, UFW, fail2ban, SSH par clé
 docker compose up -d --build
+docker compose exec \
+  -e SEED_ADMIN_EMAIL=admin@example.com \
+  -e SEED_ADMIN_PASSWORD='change-me-please' \
+  app npm run db:seed
 ```
 
 Voir `docker-compose.yml` pour la topologie des conteneurs (app, db, proxy, clamav) et

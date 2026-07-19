@@ -38,9 +38,12 @@ COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/next.config.ts ./next.config.ts
+COPY --from=builder /app/tsconfig.json ./tsconfig.json
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/prisma ./prisma
-COPY --from=builder /app/lib/generated ./lib/generated
+# lib/ complet (pas seulement lib/generated) : prisma/seed.ts importe
+# lib/crypto.ts et lib/db.ts, exécutés via tsx (voir `npm run db:seed`).
+COPY --from=builder /app/lib ./lib
 
 RUN mkdir -p /app/storage && chown -R secureshare:secureshare /app/storage /app/.next
 

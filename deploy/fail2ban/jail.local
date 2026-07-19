@@ -1,0 +1,13 @@
+# Configuration fail2ban pour le VPS SecureShare (PROJET.md section 6).
+# Installée par scripts/vps-setup.sh dans /etc/fail2ban/jail.local.
+
+[DEFAULT]
+bantime  = 1h
+findtime = 10m
+maxretry = 5
+backend  = systemd
+
+# Protection SSH standard — la mesure la plus importante puisque SSH reste
+# exposé publiquement (contrairement à db/clamav, internes au réseau Docker).
+[sshd]
+enabled = true

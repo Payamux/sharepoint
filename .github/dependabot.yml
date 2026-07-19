@@ -1,0 +1,23 @@
+# Mises à jour de dépendances automatisées (PROJET.md section 6).
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      # Regroupe les mises à jour mineures/patch pour limiter le bruit de PR ;
+      # les majeures restent individuelles pour revue attentive.
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

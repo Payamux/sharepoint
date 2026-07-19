@@ -1,0 +1,45 @@
+name: Security scan
+
+# Scan de l'image Docker de production (PROJET.md section 6 :
+# "docker scout/trivy en CI"). Trivy est choisi car il ne nécessite aucun
+# compte tiers, contrairement à Docker Scout.
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # hebdomadaire, pour capter les nouvelles CVE
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trivy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t secureshare:scan .
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: secureshare:scan
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          # Ne fait pas échouer le job : le SARIF est remonté dans l'onglet
+          # Security pour triage humain plutôt que de bloquer le pipeline.
+          exit-code: "0"
+
+      - name: Upload results to the Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif

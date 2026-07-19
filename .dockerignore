@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+storage
+uploads
+npm-debug.log*
+*.md
+.vscode
+.idea

@@ -1,0 +1,65 @@
+# SecureShare
+
+Plateforme interne de partage sécurisé de documents. Voir [PROJET.md](./PROJET.md) pour la spécification complète.
+
+## Stack
+
+Next.js 15 (App Router) · TypeScript strict · PostgreSQL + Prisma · Auth.js (credentials + TOTP) · Tailwind CSS + shadcn/ui.
+
+## Développement
+
+Prérequis : Node.js 20+, Docker.
+
+```bash
+cp .env.example .env      # renseigner les secrets
+docker compose up -d db   # démarre uniquement PostgreSQL
+npm install
+npx prisma migrate dev
+SEED_ADMIN_EMAIL=admin@example.com SEED_ADMIN_PASSWORD="change-me-please" npm run db:seed
+npm run dev
+```
+
+L'application est servie sur [http://localhost:3000](http://localhost:3000). Le seed crée le
+premier compte administrateur (statut `ACTIVE`, email pré-vérifié) — sans lui, aucun compte
+`PENDING` ne peut jamais être approuvé. La 2FA reste à configurer à la première connexion,
+comme pour tout autre compte.
+
+## Scripts
+
+```bash
+npm run dev        # serveur de développement
+npm run build      # build de production
+npm run start      # sert le build de production
+npm run lint       # ESLint
+npm run db:seed    # crée/met à jour le compte admin initial (SEED_ADMIN_EMAIL/PASSWORD)
+npx prisma studio  # explorateur de données
+```
+
+## Déploiement
+
+```bash
+docker compose up -d --build
+```
+
+Voir `docker-compose.yml` pour la topologie des conteneurs (app, db, proxy, clamav) et
+`.env.example` pour les variables requises. Le service `clamav` est démarré par défaut ; son
+premier démarrage peut prendre plusieurs minutes (téléchargement de la base de signatures) avant
+que `app` ne devienne disponible (dépendance `service_healthy`). `ANTIVIRUS_ENABLED=true` doit
+être positionné en production.
+
+## Sauvegardes
+
+`scripts/backup.sh` sauvegarde quotidiennement la base de données et les fichiers, chiffrés en
+AES-256-CBC, avec vérification d'intégrité automatique. À planifier via cron sur le VPS :
+
+```cron
+0 3 * * * BACKUP_PASSPHRASE_FILE=/etc/secureshare/backup.key /opt/secureshare/scripts/backup.sh >> /var/log/secureshare-backup.log 2>&1
+```
+
+- `BACKUP_PASSPHRASE_FILE` : fichier séparé (permissions 600, hors du dépôt) contenant la
+  passphrase de chiffrement — jamais dans `.env`, jamais en argument de commande visible.
+- `BACKUP_REMOTE` (`.env`) : destination [rclone](https://rclone.org) pour le stockage hors site
+  (ex. `b2:mon-bucket/secureshare`). Sans cette variable, les sauvegardes restent uniquement
+  locales et ne satisfont pas l'exigence « hors du serveur ».
+- Le script vérifie que chaque archive se déchiffre correctement, mais un exercice de
+  restauration complet en environnement de test doit être fait périodiquement par un humain.

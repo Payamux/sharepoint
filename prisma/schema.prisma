@@ -1,0 +1,322 @@
+// SecureShare — schéma de base de données
+// Voir PROJET.md section 7 pour le modèle indicatif.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  ADMIN
+  MEMBER
+}
+
+enum AccountStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  // Suppression = anonymisation irréversible (email/nom/identifiants
+  // effacés), pas une ligne supprimée en base — le contenu déjà créé par
+  // l'utilisateur (dossiers, fichiers, notes, commentaires) doit rester
+  // intact et attribuable. Voir deleteAccountAction.
+  DELETED
+}
+
+enum FolderPermission {
+  VIEWER
+  CONTRIBUTOR
+  MANAGER
+}
+
+// ---------------------------------------------------------------------------
+// Comptes & authentification
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String        @id @default(cuid())
+  email         String        @unique
+  passwordHash  String
+  name          String
+  // Non utilisé par l'app (pas d'avatar en v1) — conservé pour compatibilité
+  // avec les types standard d'Auth.js.
+  image         String?
+  role          Role          @default(MEMBER)
+  status        AccountStatus @default(PENDING)
+  emailVerified DateTime?
+  // Secret TOTP chiffré au niveau applicatif (AES-256-GCM) avant stockage.
+  totpSecret    String?
+  totpEnabledAt DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  createdFolders Folder[]             @relation("FolderCreatedBy")
+  folderAccess   FolderAccess[]       @relation("FolderAccessUser")
+  grantedAccess  FolderAccess[]       @relation("FolderAccessGrantedBy")
+  uploadedFiles  FileVersion[]        @relation("FileVersionUploadedBy")
+  notes          Note[]               @relation("NoteCreatedBy")
+  noteRevisions  NoteRevision[]       @relation("NoteRevisionEditedBy")
+  comments       Comment[]            @relation("CommentAuthor")
+  mentions       CommentMention[]     @relation("CommentMentionUser")
+  auditLogs      AuditLog[]
+  recoveryCodes  RecoveryCode[]
+  sessions       Session[]
+  passwordResets PasswordResetToken[]
+
+  @@index([status])
+  @@index([role])
+  @@map("users")
+}
+
+// Codes de récupération 2FA (hashés, usage unique).
+model RecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("recovery_codes")
+}
+
+// Source de vérité pour les sessions actives. Le Credentials provider
+// d'Auth.js n'étant compatible qu'avec la stratégie JWT, cette table sert de
+// registre de révocation consulté à chaque requête (voir lib/auth.ts) pour
+// permettre la révocation immédiate exigée en section 4.5 / 6.
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ip           String?
+  userAgent    String?
+  expires      DateTime
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+// Liens de vérification email (usage unique, expiration 24h).
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// Tokens de réinitialisation de mot de passe (usage unique, expiration 1h).
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+// Historique des tentatives de connexion, pour le rate limiting progressif
+// (5 tentatives / 15 min / IP+compte) exigé en section 6.
+model LoginAttempt {
+  id         String   @id @default(cuid())
+  identifier String
+  ip         String
+  success    Boolean
+  createdAt  DateTime @default(now())
+
+  @@index([identifier, createdAt])
+  @@index([ip, createdAt])
+  @@map("login_attempts")
+}
+
+// ---------------------------------------------------------------------------
+// Dossiers & permissions
+// ---------------------------------------------------------------------------
+
+model Folder {
+  id          String   @id @default(cuid())
+  name        String
+  parentId    String?
+  parent      Folder?  @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children    Folder[] @relation("FolderHierarchy")
+  createdById String
+  createdBy   User     @relation("FolderCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  access   FolderAccess[]
+  files    File[]
+  notes    Note[]
+  comments Comment[]
+
+  @@index([parentId])
+  @@map("folders")
+}
+
+// Droits attribués par un admin, par utilisateur et par dossier.
+model FolderAccess {
+  id          String           @id @default(cuid())
+  folderId    String
+  folder      Folder           @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User             @relation("FolderAccessUser", fields: [userId], references: [id], onDelete: Cascade)
+  permission  FolderPermission
+  grantedById String
+  grantedBy   User             @relation("FolderAccessGrantedBy", fields: [grantedById], references: [id])
+  grantedAt   DateTime         @default(now())
+
+  @@unique([folderId, userId])
+  @@index([userId])
+  @@map("folder_access")
+}
+
+// ---------------------------------------------------------------------------
+// Fichiers
+// ---------------------------------------------------------------------------
+
+// Entrée logique d'un fichier dans un dossier (identifiée par son nom).
+// Le contenu réel et l'historique sont portés par FileVersion.
+model File {
+  id        String   @id @default(cuid())
+  folderId  String
+  folder    Folder   @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime @default(now())
+
+  versions FileVersion[]
+  comments Comment[]
+
+  @@unique([folderId, name])
+  @@map("files")
+}
+
+model FileVersion {
+  id           String   @id @default(cuid())
+  fileId       String
+  file         File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  version      Int
+  // Nom aléatoire sur disque, hors racine web (section 6). Le nom d'origine
+  // reste sur File.name.
+  storagePath  String
+  mimeType     String
+  size         Int
+  checksum     String
+  uploadedById String
+  uploadedBy   User     @relation("FileVersionUploadedBy", fields: [uploadedById], references: [id])
+  createdAt    DateTime @default(now())
+
+  @@unique([fileId, version])
+  @@map("file_versions")
+}
+
+// ---------------------------------------------------------------------------
+// Notes
+// ---------------------------------------------------------------------------
+
+model Note {
+  id          String   @id @default(cuid())
+  folderId    String
+  folder      Folder   @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  title       String
+  contentMd   String
+  createdById String
+  createdBy   User     @relation("NoteCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  revisions NoteRevision[]
+  comments  Comment[]
+
+  @@index([folderId])
+  @@map("notes")
+}
+
+// Historique des modifications d'une note (qui, quand).
+model NoteRevision {
+  id         String   @id @default(cuid())
+  noteId     String
+  note       Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  contentMd  String
+  editedById String
+  editedBy   User     @relation("NoteRevisionEditedBy", fields: [editedById], references: [id])
+  editedAt   DateTime @default(now())
+
+  @@index([noteId])
+  @@map("note_revisions")
+}
+
+// ---------------------------------------------------------------------------
+// Commentaires
+// ---------------------------------------------------------------------------
+
+// Rattaché à un dossier, et optionnellement à un fichier ou une note précis.
+model Comment {
+  id        String   @id @default(cuid())
+  folderId  String
+  folder    Folder   @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  fileId    String?
+  file      File?    @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  noteId    String?
+  note      Note?    @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation("CommentAuthor", fields: [authorId], references: [id])
+  contentMd String
+  createdAt DateTime @default(now())
+
+  mentions CommentMention[]
+
+  @@index([folderId])
+  @@index([fileId])
+  @@index([noteId])
+  @@map("comments")
+}
+
+// Mentions @utilisateur, restreintes aux membres du dossier (vérifié en
+// application, pas en base).
+model CommentMention {
+  id        String  @id @default(cuid())
+  commentId String
+  comment   Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation("CommentMentionUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, userId])
+  @@map("comment_mentions")
+}
+
+// ---------------------------------------------------------------------------
+// Audit
+// ---------------------------------------------------------------------------
+
+// Journal d'audit non modifiable (aucune mutation applicative après écriture).
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  targetType String
+  targetId   String?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

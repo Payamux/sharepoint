@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1
+
+FROM node:20-alpine AS base
+WORKDIR /app
+RUN apk add --no-cache openssl libc6-compat
+
+# ---------------------------------------------------------------------------
+FROM base AS deps
+COPY package.json package-lock.json ./
+# --ignore-scripts: no prisma/schema.prisma yet, generated explicitly below
+# once the full source is copied into the builder stage.
+RUN npm ci --ignore-scripts
+
+# ---------------------------------------------------------------------------
+FROM base AS prod-deps
+COPY package.json package-lock.json ./
+# --ignore-scripts: no prisma/schema.prisma in this stage yet, the generated
+# client is copied from the builder stage below instead.
+RUN npm ci --omit=dev --ignore-scripts
+
+# ---------------------------------------------------------------------------
+FROM base AS builder
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN npx prisma generate
+RUN npm run build
+
+# ---------------------------------------------------------------------------
+FROM base AS runner
+ENV NODE_ENV=production \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+
+RUN addgroup --system --gid 1001 secureshare \
+    && adduser --system --uid 1001 --ingroup secureshare secureshare
+
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=builder /app/.next ./.next
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/next.config.ts ./next.config.ts
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/prisma ./prisma
+COPY --from=builder /app/lib/generated ./lib/generated
+
+RUN mkdir -p /app/storage && chown -R secureshare:secureshare /app/storage /app/.next
+
+USER secureshare
+EXPOSE 3000
+
+CMD ["sh", "-c", "npx prisma migrate deploy && npm run start"]

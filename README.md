@@ -19,6 +19,17 @@ SEED_ADMIN_EMAIL=admin@example.com SEED_ADMIN_PASSWORD="change-me-please" npm ru
 npm run dev
 ```
 
+Pour tester la stack complète en conteneurs (app + db + clamav) sans nom de domaine ni TLS,
+ajouter la surcouche locale — elle publie le port 3000 et repasse `NODE_ENV` en `development`,
+faute de quoi le cookie de session `Secure` posé en production serait refusé sur `http://` :
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+```
+
+Ne jamais renommer ce fichier en `docker-compose.override.yml` : Compose le chargerait
+automatiquement, y compris sur le VPS.
+
 L'application est servie sur [http://localhost:3000](http://localhost:3000). Le seed crée le
 premier compte administrateur (statut `ACTIVE`, email pré-vérifié) — sans lui, aucun compte
 `PENDING` ne peut jamais être approuvé. La 2FA reste à configurer à la première connexion,

@@ -28,6 +28,12 @@ services:
     env_file:
       - .env
     environment:
+      # `environment` l'emporte sur `env_file` : NODE_ENV est épinglé ici pour
+      # qu'un `NODE_ENV=development` laissé dans .env (utile en local pour
+      # `npm run dev`) ne se propage pas au conteneur. Sans cela, lib/auth.ts
+      # retombe sur un cookie de session sans le drapeau `Secure` ni le
+      # préfixe `__Secure-` (PROJET.md §6, non négociable).
+      NODE_ENV: production
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
       STORAGE_PATH: /app/storage
       CLAMAV_HOST: clamav

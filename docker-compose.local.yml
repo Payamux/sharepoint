@@ -1,0 +1,22 @@
+# Surcouche de test local : expose directement l'app sur le port 3000, sans
+# passer par le reverse proxy Caddy (qui exige un vrai nom de domaine pour
+# délivrer un certificat TLS).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
+#
+# Ce fichier NE s'appelle délibérément PAS `docker-compose.override.yml` :
+# Compose chargerait alors ce nom automatiquement, et un simple
+# `docker compose up -d` sur le VPS (DEPLOYMENT.md) rétablirait sans bruit les
+# réglages de test ci-dessous en production. Il faut donc le demander
+# explicitement avec `-f`.
+services:
+  app:
+    ports:
+      - "3000:3000"
+    environment:
+      # Contrepartie de l'accès en HTTP simple : docker-compose.yml épingle
+      # NODE_ENV=production, ce qui fait poser à lib/auth.ts un cookie de
+      # session `Secure` + préfixe `__Secure-` — que le navigateur refuse sur
+      # http://localhost. On repasse donc en development ICI, dans le seul
+      # fichier réservé au test local, jamais dans la configuration déployée.
+      NODE_ENV: development
